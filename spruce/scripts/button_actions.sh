@@ -320,6 +320,9 @@ perform_action() {
         # or kill any emulator
         kill_emulator
         ;;
+    "Game Manuals")
+        /mnt/SDCARD/spruce/scripts/game_manual.sh
+        ;;
     "Toggle LED")
         toggle_led
         ;;
