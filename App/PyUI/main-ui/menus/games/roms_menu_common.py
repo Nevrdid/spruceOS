@@ -222,6 +222,14 @@ class RomsMenuCommon(ABC):
     def get_additional_menu_options(self):
         return []
 
+    def get_additional_selection_inputs(self):
+        """Controller inputs handled by a specialized ROM-selection menu."""
+        return []
+
+    def handle_additional_selection_input(self, controller_input, selected_entry=None):
+        """Handle an input returned by get_additional_selection_inputs()."""
+        return False
+
     def _menu_pressed(self, selection, rom_list):
         self.popup_menu.run_game_select_popup_menu(selection, self.get_additional_menu_options(), rom_list)
 
@@ -310,9 +318,16 @@ class RomsMenuCommon(ABC):
                 view.set_options(rom_list)
 
             accepted_inputs = [ControllerInput.A, ControllerInput.X, ControllerInput.MENU, ControllerInput.SELECT]
+            accepted_inputs += self.get_additional_selection_inputs()
             if(Theme.skip_main_menu()):
                 accepted_inputs += [ControllerInput.L1, ControllerInput.R1]
             selected = view.get_selection(accepted_inputs)
+            if(selected is not None and selected.get_input() in self.get_additional_selection_inputs()):
+                self.handle_additional_selection_input(
+                    selected.get_input(),
+                    selected.get_selection().get_value() if selected.get_selection() is not None else None
+                )
+                continue
             if(selected is not None and (selected.get_selection() is not None or ControllerInput.B == selected.get_input())):
                 if(ControllerInput.A == selected.get_input()):
                     PyUiState.set_last_game_selection(
