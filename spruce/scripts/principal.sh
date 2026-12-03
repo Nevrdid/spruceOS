@@ -151,7 +151,7 @@ while true; do
             setsid /tmp/cmd_to_run.sh >/dev/null 2>&1 &
         fi
         foreground_sid=$!
-        printf '%s\\n' "$foreground_sid" > "$FOREGROUND_SID_FILE"
+        printf '%s\n' "$foreground_sid" > "$FOREGROUND_SID_FILE"
         wait "$foreground_sid"
         cmd_exit_code=$?
         rm -f "$FOREGROUND_SID_FILE"
