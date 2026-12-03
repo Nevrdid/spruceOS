@@ -184,6 +184,7 @@
                 "options": [
                     "Emulator menu",
                     "Game Switcher",
+                    "Game Manuals",
                     "Exit game",
                     "Nothing"
                 ],
@@ -194,6 +195,7 @@
                 "options": [
                     "Emulator menu",
                     "Game Switcher",
+                    "Game Manuals",
                     "Exit game",
                     "Nothing"
                 ],
