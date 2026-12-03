@@ -2,6 +2,10 @@
 # Open the current game's scraped PDF manual without terminating the emulator.
 # Called by button_actions.sh after the shared helper functions are loaded.
 
+# This script is executed as a separate process by button_actions.sh.
+# Source Spruce helpers here; shell functions from the caller are not inherited.
+. /mnt/SDCARD/spruce/scripts/helperFunctions.sh || exit 1
+
 ROM_ROOT="/mnt/SDCARD/Roms"
 LAST_GAME="/mnt/SDCARD/spruce/flags/lastgame.lock"
 READER32="/mnt/SDCARD/spruce/bin/mugreen2"
