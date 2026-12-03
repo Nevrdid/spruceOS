@@ -45,8 +45,9 @@ menu_button_down () {
                 perform_action "$HOLD_MENU"
 
                 # Only clean up game state when the action actually killed the game.
-                # "Emulator menu" just opens an in-game menu — the game is still running.
-                if [ "$HOLD_MENU" != "Emulator menu" ]; then
+                # "Emulator menu" opens an in-game menu, and "Game Manuals" returns
+                # to the still-running game after the reader exits.
+                if [ "$HOLD_MENU" != "Emulator menu" ] && [ "$HOLD_MENU" != "Game Manuals" ]; then
                     rm -f /tmp/cmd_to_run.sh
                     rm -f /mnt/SDCARD/spruce/flags/lastgame.lock
                 fi
