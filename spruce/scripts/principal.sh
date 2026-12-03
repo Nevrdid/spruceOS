@@ -134,12 +134,27 @@ while true; do
         _tz="$(jq -r '.timezone // empty' /mnt/SDCARD/Saves/spruce/shared-system.json 2>/dev/null)"
         [ -n "$_tz" ] && [ -f "/mnt/SDCARD/spruce/zoneinfo/$_tz" ] || _tz=""
         log_message "Running: $cmd"
+        # Keep the foreground command and its descendants in their own
+        # session/process group. principal.sh stays outside it so it can keep
+        # supervising the command while another system process temporarily
+        # stops or resumes the foreground session.
+        #
+        # This follows the existing PortMaster launcher convention: setsid is
+        # backgrounded, its PID is the session ID, and we wait for that PID.
+        # Watchers can use the recorded SID to signal the whole foreground
+        # process group without targeting principal.sh or themselves.
+        FOREGROUND_SID_FILE="/tmp/foreground_cmd.sid"
+        rm -f "$FOREGROUND_SID_FILE"
         if [ -n "$_tz" ]; then
-            TZ=":/mnt/SDCARD/spruce/zoneinfo/$_tz" /tmp/cmd_to_run.sh >/dev/null 2>&1
+            TZ=":/mnt/SDCARD/spruce/zoneinfo/$_tz" setsid /tmp/cmd_to_run.sh >/dev/null 2>&1 &
         else
-            /tmp/cmd_to_run.sh >/dev/null 2>&1
+            setsid /tmp/cmd_to_run.sh >/dev/null 2>&1 &
         fi
+        foreground_sid=$!
+        printf '%s\\n' "$foreground_sid" > "$FOREGROUND_SID_FILE"
+        wait "$foreground_sid"
         cmd_exit_code=$?
+        rm -f "$FOREGROUND_SID_FILE"
 
         rm /tmp/cmd_to_run.sh
         if [ -f /tmp/cmd_to_run.sh ]; then
