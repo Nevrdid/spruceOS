@@ -70,6 +70,24 @@ own_process_chain() {
     echo "$chain"
 }
 
+# Resume the supervisor-managed foreground session before shutdown cleanup.
+# The foreground launcher may have been stopped as a group (for example while
+# another system app is temporarily displayed). Existing per-emulator shutdown
+# handlers still perform the emulator-specific save/exit sequence afterwards.
+resume_foreground_command() {
+    sid_file="/tmp/foreground_cmd.sid"
+    [ -r "$sid_file" ] || return 0
+
+    sid="$(cat "$sid_file" 2>/dev/null)"
+    case "$sid" in
+        ''|*[!0-9]*) return 0 ;;
+    esac
+    [ "$sid" -gt 1 ] || return 0
+
+    log_message "save_poweroff.sh: Resuming foreground session $sid before shutdown"
+    kill -CONT -"$sid" 2>/dev/null || true
+}
+
 kill_current_process() {
     pid="$(pgrep -f '/tmp/cmd_to_run.sh' | head -n1)"
     ppid=$pid
@@ -482,6 +500,9 @@ device_prepare_for_poweroff "$s2_arg"   # "--reboot" when this ends in a reboot
 log_message "save_poweroff.sh: device prepared, closing apps"
 log_activity_event "$(get_current_app)" "STOP"
 stop_problematic_scripts
+# A stopped foreground process group must be running before the existing
+# emulator-specific graceful shutdown and save handlers can reach it.
+resume_foreground_command
 
 if ! usb_storage_exit && ! flag_check "in_menu"; then
     if current_cmd_is_game; then
@@ -494,6 +515,7 @@ if ! usb_storage_exit && ! flag_check "in_menu"; then
     # Both paths: an emulator left over from a crashed game holds the card open.
     close_forcefully_all_emus
 fi
+rm -f /tmp/foreground_cmd.sid
 
 # USB Storage Mode can't be resumed, so clear its last-game record and treat shutdown as coming from the menu.
 if usb_storage_exit; then
