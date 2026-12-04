@@ -1,10 +1,9 @@
-"""Box art from ScreenScraper for a signed-in user (api2, screenscraper.fr/webapi2.php).
+"""ScreenScraper API helpers for box art and manual lookup.
 
-ScreenScraper wants a checksum and the file size with every lookup, so ROMs are matched by CRC32
-(read from the zip index when the zip holds one file, otherwise computed) rather than by name.
+ROM hashes are used first for precise identification. If a ROM cannot be hashed or the
+hash lookup cannot identify a game, the API's title-search endpoint is used instead.
 spruce's developer credentials come from ss.bin, which the release workflows write from GitHub
-secrets; without it, or without a signed-in user, callers use libretro only.
-The user's login is kept in plain text, as Skyscraper and Scrappy keep it.
+secrets; the user's login is kept in plain text, as Skyscraper and Scrappy keep it.
 """
 
 import base64
@@ -22,6 +21,7 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 
 from utils.boxart import ss_regions
+from utils.boxart.name_matcher import GameNameMatcher
 from utils.logger import PyUiLogger
 
 API = "https://api.screenscraper.fr/api2/"
@@ -146,9 +146,8 @@ class ScreenScraper:
             "devpassword": self.devpassword,
             "softname": SOFTNAME,
             "output": "json",
-            "ssid": self.username,
-            "sspassword": self.password,
         }
+        params.update({"ssid": self.username, "sspassword": self.password})
         params.update(extra)
         return urlencode(params)
 
@@ -209,7 +208,9 @@ class ScreenScraper:
         return user
 
     def start(self) -> dict:
-        """Check the login and use as many threads as the account allows."""
+        """Require both ScreenScraper logins and use the user's allowed thread count."""
+        if not self.has_dev_credentials() or not self.signed_in():
+            raise ScreenScraperError(LOGIN, "developer and user credentials are required")
         user = self.account()
         try:
             self.threads = max(1, int(user.get("maxthreads", 1)))
@@ -223,25 +224,123 @@ class ScreenScraper:
         with self._slots:
             yield
 
+    @staticmethod
+    def _game_has_media(game: dict, media_types) -> bool:
+        media = game.get("medias", [])
+        return isinstance(media, list) and any(
+            isinstance(item, dict) and item.get("type") in media_types and item.get("url")
+            for item in media
+        )
+
+    def _game_by_name(self, system_id: int, rom_name: str, media_types, preferred_region=None, cancelled=None) -> Optional[dict]:
+        """Search ScreenScraper by normalized ROM title when hash identification fails."""
+        matcher = GameNameMatcher(preferred_region)
+        search_name = matcher.normalize_name(rom_name)
+        if not search_name or (cancelled is not None and cancelled()):
+            return None
+
+        data = self._get(
+            "jeuRecherche.php", per_game=True, systemeid=system_id, recherche=search_name
+        )
+        response = (data or {}).get("response", {})
+        games = response.get("jeux", []) if isinstance(response, dict) else []
+        if isinstance(games, dict):
+            games = games.get("jeu", games)
+        if isinstance(games, dict):
+            games = [games]
+        if not isinstance(games, list):
+            return None
+
+        # Restrict to the requested system and games that actually contain the
+        # requested media, then rank titles with the same matcher as Libretro boxart.
+        candidates = []
+        for game in games:
+            if not isinstance(game, dict):
+                continue
+            system = game.get("systeme")
+            result_system_id = system.get("id") if isinstance(system, dict) else None
+            if result_system_id is not None and str(result_system_id) != str(system_id):
+                continue
+            if self._game_has_media(game, media_types):
+                candidates.append(game)
+        if not candidates:
+            return None
+
+        def title(game):
+            name = game.get("nom")
+            if isinstance(name, str):
+                return name
+            if isinstance(name, dict):
+                return name.get("text") or name.get("nom") or ""
+            names = game.get("noms")
+            if isinstance(names, list):
+                for entry in names:
+                    if isinstance(entry, dict) and isinstance(entry.get("text"), str):
+                        return entry["text"]
+            return ""
+
+        return matcher.find_best_named_item(search_name, candidates, title)
+
+    def _lookup_game(self, system_id: int, rom_path: str, rom_name: str,
+                     media_types, preferred_region=None, cancelled=None) -> Optional[dict]:
+        """Try ROM identification first, then ScreenScraper's title-search endpoint."""
+        if cancelled is not None and cancelled():
+            return None
+
+        found = rom_hash(rom_path)
+        game = None
+        if found:
+            crc, size, file_name = found
+            PyUiLogger.get_logger().info(
+                f"ScreenScraper: hash lookup systemeid={system_id}, romnom={file_name!r}, "
+                f"romtaille={size}, crc={crc}"
+            )
+            with self.slot():
+                if self.stopped is not None or (cancelled is not None and cancelled()):
+                    return None
+                data = self._get(
+                    "jeuInfos.php", per_game=True, romtype="rom", systemeid=system_id,
+                    romnom=file_name, romtaille=size, crc=crc
+                )
+            candidate = (data or {}).get("response", {}).get("jeu")
+            if isinstance(candidate, dict):
+                # A hash-identified game is the most reliable match. Do not spend
+                # another API request searching its title just because it lacks media.
+                return candidate
+        else:
+            PyUiLogger.get_logger().info(
+                f"ScreenScraper: ROM hash unavailable; using title search for {rom_name!r}"
+            )
+
+        if cancelled is not None and cancelled():
+            return game
+        with self.slot():
+            if self.stopped is not None or (cancelled is not None and cancelled()):
+                return game
+            searched = self._game_by_name(system_id, rom_name, media_types, preferred_region, cancelled)
+        if searched is not None:
+            PyUiLogger.get_logger().info(
+                f"ScreenScraper: title search matched game {searched.get('id', '?')} "
+                f"{searched.get('nom', searched.get('noms', ''))!r} for {rom_name!r}"
+            )
+            return searched
+        return game
+
     def box_art_url(self, system_id: int, rom_path: str, rom_name: str, spruce_region,
                     max_width: int, max_height: int, cancelled=None) -> Optional[str]:
         """URL of the front box for a ROM, or None. Raises ScreenScraperError to stop the run.
 
         cancelled: checked once a thread is free, so a stopped run skips lookups still queued.
         """
-        found = rom_hash(rom_path)
-        if not found:
-            return None
-        crc, size, file_name = found
-        with self.slot():
-            if cancelled is not None and cancelled():
-                return None
-            data = self._get("jeuInfos.php", per_game=True, romtype="rom", systemeid=system_id,
-                             romnom=file_name, romtaille=size, crc=crc)
-        game = (data or {}).get("response", {}).get("jeu")
+        game = self._lookup_game(
+            system_id, rom_path, rom_name, ("box-2D",), preferred_region=spruce_region, cancelled=cancelled
+        )
         if not isinstance(game, dict):
             return None
-        boxes = [m for m in game.get("medias", []) if isinstance(m, dict)
+        media = game.get("medias", [])
+        if not isinstance(media, list):
+            return None
+        boxes = [m for m in media if isinstance(m, dict)
                  and m.get("type") == "box-2D" and m.get("url")]
         if not boxes:
             return None
@@ -250,3 +349,50 @@ class ScreenScraper:
         boxes.sort(key=lambda m: rank.get(m.get("region", ""), len(rank)))
         return boxes[0]["url"] + "&" + urlencode(
             {"maxwidth": max_width, "maxheight": max_height, "outputformat": "png"})
+
+    def manual_url(self, system_id: int, rom_path: str, rom_name: str, spruce_region,
+                   cancelled=None) -> Optional[str]:
+        """URL of the manual PDF for a ROM, using title search if hash lookup fails."""
+        logger = PyUiLogger.get_logger()
+        logger.info(
+            f"ScreenScraper manuals: lookup systemeid={system_id}, "
+            f"preferred_region={spruce_region!r}, rom_name={rom_name!r}"
+        )
+        game = self._lookup_game(
+            system_id, rom_path, rom_name, ("manuel", "manual"), preferred_region=spruce_region, cancelled=cancelled
+        )
+        if not isinstance(game, dict):
+            logger.info(f"ScreenScraper manuals: no game record for {rom_path}")
+            return None
+
+        media = game.get("medias", [])
+        if not isinstance(media, list):
+            logger.warning(
+                f"ScreenScraper manuals: unexpected medias value for {rom_path}: "
+                f"{type(media).__name__}"
+            )
+            media = []
+        logger.info(
+            f"ScreenScraper manuals: matched game {game.get('id', '?')} "
+            f"{game.get('nom', game.get('noms', ''))!r}; "
+            f"media_count={len(media)}; media_types_regions="
+            f"{[(m.get('type'), m.get('region'), bool(m.get('url'))) for m in media if isinstance(m, dict)]}"
+        )
+        manuals = [m for m in media if isinstance(m, dict)
+                   and m.get("type") in ("manuel", "manual") and m.get("url")]
+        if not manuals:
+            logger.info(
+                f"ScreenScraper manuals: no recognized manual media for {rom_path}; "
+                f"accepted_types=('manuel', 'manual')"
+            )
+            return None
+        order = ss_regions.priorities(rom_name, spruce_region)
+        rank = {key: i for i, key in enumerate(order)}
+        manuals.sort(key=lambda m: rank.get(m.get("region", ""), len(rank)))
+        selected = manuals[0]
+        logger.info(
+            f"ScreenScraper manuals: {len(manuals)} candidate(s); selected region="
+            f"{selected.get('region')!r}, rank={rank.get(selected.get('region', ''), len(rank))}; "
+            f"region_priority={order}"
+        )
+        return selected["url"]
