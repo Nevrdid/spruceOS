@@ -20,6 +20,8 @@ from menus.games.utils.rom_select_options_builder import get_rom_select_options_
 from menus.settings.list_of_options_selection_menu import ListOfOptionsSelectionMenu
 from themes.theme import Theme
 from utils.boxart.box_art_scraper import BoxArtScraper
+from utils.manual_scraper import ManualScraper
+from utils.user_prompt import UserPrompt
 from utils.cfw_system_config import CfwSystemConfig
 from utils.logger import PyUiLogger
 from utils.py_ui_config import PyUiConfig
@@ -128,6 +130,39 @@ class GameSelectMenuPopup:
             rom_image_list.append((name_without_ext, img_path, rom_info.rom_file_path))
             
             BoxArtScraper().download_boxart_batch(rom_info.game_system.system_name, rom_image_list)
+
+    def download_manual(self, input, rom_info : RomInfo):
+        if input == ControllerInput.A and not os.path.isdir(rom_info.rom_file_path):
+            rom_name = RomFileNameUtils.get_rom_name_without_extensions(
+                rom_info.game_system,
+                rom_info.rom_file_path
+            )
+            ManualScraper().download_manual_for_rom(
+                rom_info.game_system,
+                rom_info.rom_file_path,
+                rom_name
+            )
+
+    def delete_manual(self, input, rom_info : RomInfo):
+        if input != ControllerInput.A or os.path.isdir(rom_info.rom_file_path):
+            return
+
+        rom_name = RomFileNameUtils.get_rom_name_without_extensions(
+            rom_info.game_system,
+            rom_info.rom_file_path
+        )
+        scraper = ManualScraper()
+        manual_path = scraper.get_manual_path_for_rom(
+            rom_info.game_system, rom_info.rom_file_path, rom_name
+        )
+        if not manual_path or not os.path.isfile(manual_path):
+            return
+
+        if UserPrompt.prompt_yes_no(
+            Language.label("deleteManualTitle", "Delete manual"),
+            [Language.label("deleteManualPrompt", "Delete the manual for this game?")]
+        ):
+            scraper.delete_manual_for_rom(rom_info.game_system, rom_info.rom_file_path, rom_name)
 
     def find_index_for_boxart(self, boxart_name, boxart_list):
         name_lower = boxart_name.lower()
@@ -262,6 +297,32 @@ class GameSelectMenuPopup:
                 icon=None,
                 value=lambda input_value, rom_info=rom_info: self.download_boxart(input_value, rom_info)
             ))
+
+            if not os.path.isdir(rom_info.rom_file_path):
+                popup_options.append(GridOrListEntry(
+                    primary_text=Language.label("downloadManual", "Download manual"),
+                    image_path=None,
+                    image_path_selected=None,
+                    description=None,
+                    icon=None,
+                    value=lambda input_value, rom_info=rom_info: self.download_manual(input_value, rom_info)
+                ))
+                manual_scraper = ManualScraper()
+                rom_name = RomFileNameUtils.get_rom_name_without_extensions(
+                    rom_info.game_system,
+                    rom_info.rom_file_path
+                )
+                if manual_scraper.has_manual_for_rom(
+                    rom_info.game_system, rom_info.rom_file_path, rom_name
+                ):
+                    popup_options.append(GridOrListEntry(
+                        primary_text=Language.label("deleteManual", "Delete manual"),
+                        image_path=None,
+                        image_path_selected=None,
+                        description=None,
+                        icon=None,
+                        value=lambda input_value, rom_info=rom_info: self.delete_manual(input_value, rom_info)
+                    ))
             popup_options.append(GridOrListEntry(
                 primary_text=Language.select_boxart(),
                 image_path=None,
