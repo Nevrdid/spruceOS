@@ -12,9 +12,9 @@ from devices.device import Device
 from display.display import Display
 from games.utils.box_art_resizer import BoxArtResizer
 from menus.language.language import Language
-from utils.boxart.screenscraper import CLOCK, CLOSED, LOGIN, NETWORK, QUOTA, ScreenScraper, ScreenScraperError
-from utils.boxart.name_matcher import GameNameMatcher
-from utils.boxart.ss_systems import SYSTEM_IDS
+from utils.scrapers.screenscraper import CLOCK, CLOSED, LOGIN, NETWORK, QUOTA, ScreenScraper, ScreenScraperError
+from utils.scrapers.name_matcher import GameNameMatcher
+from utils.scrapers.ss_systems import SYSTEM_IDS
 from utils.cached_exists import CachedExists
 from utils.idle_shutdown import pauses_idle_shutdown
 from utils.logger import PyUiLogger

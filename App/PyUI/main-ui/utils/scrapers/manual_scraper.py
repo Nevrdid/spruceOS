@@ -7,9 +7,9 @@ from urllib.request import urlopen
 from devices.device import Device
 from display.display import Display
 from menus.language.language import Language
-from utils.boxart import ss_regions
-from utils.boxart.screenscraper import CLOCK, CLOSED, LOGIN, NETWORK, QUOTA, ScreenScraper, ScreenScraperError, game_manuals
-from utils.boxart.ss_systems import SYSTEM_IDS
+from utils.scrapers import ss_regions
+from utils.scrapers.screenscraper import CLOCK, CLOSED, LOGIN, NETWORK, QUOTA, ScreenScraper, ScreenScraperError, game_manuals
+from utils.scrapers.ss_systems import SYSTEM_IDS
 from utils.logger import PyUiLogger
 
 
