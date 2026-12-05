@@ -147,7 +147,7 @@ class GameSelectMenuPopup:
             label += " [" + ", ".join(regions) + "]"
         else:
             label += " [No manual]"
-        return label + " (ID " + str(game.get("id", "?")) + ")"
+        return label
 
     def select_specific_manual(self, input, rom_info : RomInfo):
         if input != ControllerInput.A or os.path.isdir(rom_info.rom_file_path):
@@ -219,6 +219,12 @@ class GameSelectMenuPopup:
         labels = [
             self._manual_candidate_label(scraper, game, hash_game_id, rom_name)
             for game in candidates
+        ]
+        # The ScreenScraper ID is only shown to tell apart entries that would look identical
+        ambiguous = {label for label in labels if labels.count(label) > 1}
+        labels = [
+            label + " (ID " + str(game.get("id", "?")) + ")" if label in ambiguous else label
+            for label, game in zip(labels, candidates)
         ]
         while True:
             selected = ListOfOptionsSelectionMenu().get_selected_option_index(

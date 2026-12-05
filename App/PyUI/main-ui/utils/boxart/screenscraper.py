@@ -318,11 +318,12 @@ class ScreenScraper:
         games_by_id = {}
         excluded_ids = {str(value) for value in (exclude_game_ids or [])}
         for query in queries:
-            if cancelled is not None and cancelled():
-                return []
-            data = self._get(
-                "jeuRecherche.php", per_game=True, systemeid=system_id, recherche=query
-            )
+            with self.slot():
+                if self.stopped is not None or (cancelled is not None and cancelled()):
+                    return []
+                data = self._get(
+                    "jeuRecherche.php", per_game=True, systemeid=system_id, recherche=query
+                )
             response = (data or {}).get("response", {})
             games = response.get("jeux", []) if isinstance(response, dict) else []
             if isinstance(games, dict):
