@@ -54,6 +54,26 @@ class ManualScraper:
         else:
             Display.display_message(message, duration)
 
+    @property
+    def service_stopped(self):
+        """True once this search gave up on ScreenScraper; the user was already told why."""
+        return self._client is not None and self._client.stopped is not None
+
+    def _check_account(self):
+        """True when a ScreenScraper account can be used; otherwise tell the user what to do."""
+        if not self.client.has_dev_credentials():
+            message = Language.label(
+                "manualScraperNotAvailable", "ScreenScraper manuals are not available in this build."
+            )
+        elif not self.client.signed_in():
+            message = Language.label(
+                "manualScraperSignInRequired", "Sign in to ScreenScraper from the {app} app to download manuals."
+            ).replace("{app}", Language.label("boxartScraperTitle", "Boxart Scraper"))
+        else:
+            return True
+        self._message(message, duration=3000)
+        return False
+
     def _check_wifi(self):
         if not Device.get_device().is_wifi_enabled():
             Display.display_message(Language.label("wifiMustBeConnected", "Wifi must be connected"), 2000)
@@ -163,10 +183,7 @@ class ManualScraper:
         """Check prerequisites and start one authenticated session for the manual search flow."""
         if not self._check_wifi():
             return None
-        if not self.client.has_dev_credentials() or not self.client.signed_in():
-            self._message(Language.label(
-                "screenscraperSignInRequired", "Sign in to ScreenScraper before downloading manuals."
-            ), duration=2000)
+        if not self._check_account():
             return None
         system_id = self.get_system_id(game_system)
         if system_id is None:
@@ -237,10 +254,7 @@ class ManualScraper:
         """Download the selected ROM's manual into its system-level Manuals folder."""
         if not self._check_wifi():
             return
-        if not self.client.has_dev_credentials() or not self.client.signed_in():
-            self._message(Language.label(
-                "screenscraperSignInRequired", "Sign in to ScreenScraper before downloading manuals."
-            ), duration=2000)
+        if not self._check_account():
             return
 
         if self.get_system_id(game_system) is None:

@@ -161,12 +161,16 @@ class GameSelectMenuPopup:
         Display.display_message(Language.label(
             "loadingManualList", "Searching ScreenScraper manual records..."
         ))
+        if scraper.prepare_manual_search(rom_info.game_system) is None:
+            return  # it already told the user why (offline, not signed in, ...)
 
         # First try an exact ROM identification. Keep the complete response so
         # the same game can be offered later without another lookup.
         hash_game = scraper.get_hash_manual_game(
             rom_info.game_system, rom_info.rom_file_path
         )
+        if scraper.service_stopped:
+            return  # the search failure was already shown
         hash_game_id = str(hash_game.get("id")) if isinstance(hash_game, dict) and hash_game.get("id") is not None else None
         hash_manuals = scraper.get_sorted_manuals_for_game(hash_game, rom_name)
 
@@ -201,6 +205,8 @@ class GameSelectMenuPopup:
             rom_name,
             exclude_game_ids=[hash_game_id] if hash_game_id else []
         )
+        if scraper.service_stopped:
+            return
         # Only offer the hash game again when it actually has manuals to pick from
         if hash_manuals:
             candidates.insert(0, hash_game)
