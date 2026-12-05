@@ -26,6 +26,10 @@ START_FAILED_MESSAGES = {
 }
 
 
+class ManualSearchAborted(Exception):
+    """The manual search cannot go on. The user has already been told why."""
+
+
 def manual_label(manual) -> str:
     """Region (and language, when ScreenScraper gives one) of a manual record, for menus."""
     label = str(manual.get("region") or "Unknown region")
@@ -53,11 +57,6 @@ class ManualScraper:
             Display.display_message(message)
         else:
             Display.display_message(message, duration)
-
-    @property
-    def service_stopped(self):
-        """True once this search gave up on ScreenScraper; the user was already told why."""
-        return self._client is not None and self._client.stopped is not None
 
     def _check_account(self):
         """True when a ScreenScraper account can be used; otherwise tell the user what to do."""
@@ -179,8 +178,8 @@ class ManualScraper:
         self._client_started = True
         return True
 
-    def prepare_manual_search(self, game_system):
-        """Check prerequisites and start one authenticated session for the manual search flow."""
+    def _prerequisites(self, game_system):
+        """The ScreenScraper system id once Wi-Fi, account and system are fine, else None (user told)."""
         if not self._check_wifi():
             return None
         if not self._check_account():
@@ -190,42 +189,48 @@ class ManualScraper:
             self._message(Language.label(
                 "manualScraperUnsupportedSystem", "This system is not supported by ScreenScraper."
             ), duration=2000)
-            return None
-        if self.client.stopped is not None:
-            return None
-        if not self._ensure_started():
-            return None
         return system_id
 
+    def prepare_manual_search(self, game_system):
+        """Check prerequisites and start one authenticated session for the manual search flow.
+
+        Raises ManualSearchAborted when the search cannot go on (the user was told why).
+        """
+        system_id = self._prerequisites(game_system)
+        if system_id is None or self.client.stopped is not None or not self._ensure_started():
+            raise ManualSearchAborted()
+        return system_id
+
+    def _search_failed(self, error):
+        self.client.stop(error.kind)
+        self._message(Language.label(
+            "manualScraperSearchFailed", "Could not search ScreenScraper for manuals."
+        ), duration=2000)
+        raise ManualSearchAborted() from error
+
     def get_hash_manual_game(self, game_system, rom_path):
-        """Return the game identified by ROM hash, without doing a title search."""
+        """The game identified by ROM hash, or None when ScreenScraper does not know the ROM.
+
+        Raises ManualSearchAborted when the search itself failed.
+        """
         system_id = self.prepare_manual_search(game_system)
-        if system_id is None:
-            return None
         try:
             return self.client.manual_game_by_hash(system_id, rom_path)
         except ScreenScraperError as error:
-            self.client.stop(error.kind)
-            self._message(Language.label(
-                "manualScraperSearchFailed", "Could not search ScreenScraper for manuals."
-            ), duration=2000)
-            return None
+            self._search_failed(error)
 
     def get_manual_game_candidates(self, game_system, rom_path, rom_name, exclude_game_ids=None):
-        """Find title-search records with manuals, excluding already identified game IDs."""
+        """Title-search records with manuals, excluding already identified game IDs.
+
+        An empty list means nothing matched. Raises ManualSearchAborted when the search failed.
+        """
         system_id = self.prepare_manual_search(game_system)
-        if system_id is None:
-            return []
         try:
             return self.client.manual_game_candidates(
                 system_id, rom_name, exclude_game_ids=exclude_game_ids
             )
         except ScreenScraperError as error:
-            self.client.stop(error.kind)
-            self._message(Language.label(
-                "manualScraperSearchFailed", "Could not search ScreenScraper for manuals."
-            ), duration=2000)
-            return []
+            self._search_failed(error)
 
     @staticmethod
     def get_manuals_for_game(game):
@@ -252,13 +257,7 @@ class ManualScraper:
 
     def download_manual_for_rom(self, game_system, rom_path, rom_name, selected_manual):
         """Download the selected ROM's manual into its system-level Manuals folder."""
-        if not self._check_wifi():
-            return
-        if not self._check_account():
-            return
-
-        if self.get_system_id(game_system) is None:
-            self._message(Language.label("manualScraperUnsupportedSystem", "This system is not supported by ScreenScraper."), duration=2000)
+        if self._prerequisites(game_system) is None:
             return
 
         target = self.get_manual_path_for_rom(game_system, rom_path, rom_name)

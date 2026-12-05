@@ -11,6 +11,7 @@ from games.utils.box_art_resizer import BoxArtResizer
 from menus.games.collections.collections_management_menu import CollectionsManagementMenu
 from menus.games.utils.cheevos_cache_manager import CheevosCacheManager
 from menus.games.utils import cheevos_progress
+from menus.games.manual_menu_flow import ManualMenuFlow
 from menus.games.utils.custom_gameswitcher_list_manager import CustomGameSwitcherListManager
 from menus.games.utils.favorites_manager import FavoritesManager
 from menus.games.utils.recents_manager import RecentsManager
@@ -20,9 +21,6 @@ from menus.games.utils.rom_select_options_builder import get_rom_select_options_
 from menus.settings.list_of_options_selection_menu import ListOfOptionsSelectionMenu
 from themes.theme import Theme
 from utils.scrapers.box_art_scraper import BoxArtScraper
-from utils.scrapers.screenscraper import game_title
-from utils.scrapers.manual_scraper import ManualScraper, manual_label
-from utils.user_prompt import UserPrompt
 from utils.cfw_system_config import CfwSystemConfig
 from utils.logger import PyUiLogger
 from utils.py_ui_config import PyUiConfig
@@ -131,155 +129,6 @@ class GameSelectMenuPopup:
             rom_image_list.append((name_without_ext, img_path, rom_info.rom_file_path))
             
             BoxArtScraper().download_boxart_batch(rom_info.game_system.system_name, rom_image_list)
-
-    @staticmethod
-    def _manual_game_name(game):
-        return game_title(game) or "Unknown game"
-
-    def _manual_candidate_label(self, scraper, game, hash_game_id, rom_name):
-        label = self._manual_game_name(game)
-        if hash_game_id is not None and str(game.get("id")) == hash_game_id:
-            label = "* " + label
-        regions = list(dict.fromkeys(
-            manual_label(manual) for manual in scraper.get_sorted_manuals_for_game(game, rom_name)
-        ))
-        if regions:
-            label += " [" + ", ".join(regions) + "]"
-        else:
-            label += " [No manual]"
-        return label
-
-    def select_specific_manual(self, input, rom_info : RomInfo):
-        if input != ControllerInput.A or os.path.isdir(rom_info.rom_file_path):
-            return
-
-        scraper = ManualScraper()
-        rom_name = RomFileNameUtils.get_rom_name_without_extensions(
-            rom_info.game_system,
-            rom_info.rom_file_path
-        )
-        Display.display_message(Language.label(
-            "loadingManualList", "Searching ScreenScraper manual records..."
-        ))
-        if scraper.prepare_manual_search(rom_info.game_system) is None:
-            return  # it already told the user why (offline, not signed in, ...)
-
-        # First try an exact ROM identification. Keep the complete response so
-        # the same game can be offered later without another lookup.
-        hash_game = scraper.get_hash_manual_game(
-            rom_info.game_system, rom_info.rom_file_path
-        )
-        if scraper.service_stopped:
-            return  # the search failure was already shown
-        hash_game_id = str(hash_game.get("id")) if isinstance(hash_game, dict) and hash_game.get("id") is not None else None
-        hash_manuals = scraper.get_sorted_manuals_for_game(hash_game, rom_name)
-
-        # A hash-identified game can be downloaded immediately, or the user can
-        # continue to the broader title search.
-        if hash_manuals:
-            manual_labels = scraper.get_manual_labels(hash_manuals)
-            manual_labels.append(Language.label(
-                "manualKeepSearching", "Keep searching..."
-            ))
-            selected_manual = ListOfOptionsSelectionMenu().get_selected_option_index(
-                manual_labels,
-                self._manual_game_name(hash_game),
-                0
-            )
-            if selected_manual is None:
-                return
-            if selected_manual < len(hash_manuals):
-                scraper.download_manual_for_rom(
-                    rom_info.game_system,
-                    rom_info.rom_file_path,
-                    rom_name,
-                    selected_manual=hash_manuals[selected_manual]
-                )
-                return
-
-        # The title search excludes the hash result's ID. The saved hash result
-        # is then prepended locally and marked, retaining its original media data.
-        candidates = scraper.get_manual_game_candidates(
-            rom_info.game_system,
-            rom_info.rom_file_path,
-            rom_name,
-            exclude_game_ids=[hash_game_id] if hash_game_id else []
-        )
-        if scraper.service_stopped:
-            return
-        # Only offer the hash game again when it actually has manuals to pick from
-        if hash_manuals:
-            candidates.insert(0, hash_game)
-        if not candidates:
-            Display.display_message(Language.label(
-                "manualScraperNoAlternatives", "No alternative game records with manuals were found."
-            ), duration_ms=2000)
-            return
-
-        labels = [
-            self._manual_candidate_label(scraper, game, hash_game_id, rom_name)
-            for game in candidates
-        ]
-        # The ScreenScraper ID is only shown to tell apart entries that would look identical
-        ambiguous = {label for label in labels if labels.count(label) > 1}
-        labels = [
-            label + " (ID " + str(game.get("id", "?")) + ")" if label in ambiguous else label
-            for label, game in zip(labels, candidates)
-        ]
-        while True:
-            selected = ListOfOptionsSelectionMenu().get_selected_option_index(
-                labels,
-                Language.label("selectManualGameTitle", "Select ScreenScraper game"),
-                0
-            )
-            if selected is None or not 0 <= selected < len(candidates):
-                return
-
-            selected_game = candidates[selected]
-            manuals = scraper.get_sorted_manuals_for_game(selected_game, rom_name)
-            if not manuals:
-                Display.display_message(Language.label(
-                    "manualScraperNoManualsForGame", "No downloadable manuals are available for this game."
-                ), duration_ms=2000)
-                continue
-
-            selected_manual = ListOfOptionsSelectionMenu().get_selected_option_index(
-                scraper.get_manual_labels(manuals),
-                self._manual_game_name(selected_game),
-                0
-            )
-            if selected_manual is None:
-                # B from the region picker returns to the game-results list.
-                continue
-            if 0 <= selected_manual < len(manuals):
-                scraper.download_manual_for_rom(
-                    rom_info.game_system,
-                    rom_info.rom_file_path,
-                    rom_name,
-                    selected_manual=manuals[selected_manual]
-                )
-                return
-
-    def delete_manual(self, input, rom_info : RomInfo):
-        if input != ControllerInput.A or os.path.isdir(rom_info.rom_file_path):
-            return
-
-        rom_name = RomFileNameUtils.get_rom_name_without_extensions(
-            rom_info.game_system,
-            rom_info.rom_file_path
-        )
-        scraper = ManualScraper()
-        manual_path = scraper.get_manual_path_for_rom(
-            rom_info.game_system, rom_info.rom_file_path, rom_name
-        )
-        if not manual_path or not os.path.isfile(manual_path):
-            return
-
-        if UserPrompt.prompt_yes_no(
-            Language.label("deleteManualTitle", "Delete manual"),
-            [Language.label("deleteManualPrompt", "Delete the manual for this game?")]
-        ):
-            scraper.delete_manual_for_rom(rom_info.game_system, rom_info.rom_file_path, rom_name)
 
     def find_index_for_boxart(self, boxart_name, boxart_list):
         name_lower = boxart_name.lower()
@@ -415,30 +264,23 @@ class GameSelectMenuPopup:
                 value=lambda input_value, rom_info=rom_info: self.download_boxart(input_value, rom_info)
             ))
 
-            if (not os.path.isdir(rom_info.rom_file_path)
-                    and ManualScraper.get_system_id(rom_info.game_system) is not None):
+            if ManualMenuFlow.can_download(rom_info):
                 popup_options.append(GridOrListEntry(
                     primary_text=Language.label("downloadManual", "Download Manual"),
                     image_path=None,
                     image_path_selected=None,
                     description=None,
                     icon=None,
-                    value=lambda input_value, rom_info=rom_info: self.select_specific_manual(input_value, rom_info)
+                    value=lambda input_value, rom_info=rom_info: ManualMenuFlow().select_and_download(input_value, rom_info)
                 ))
-                rom_name = RomFileNameUtils.get_rom_name_without_extensions(
-                    rom_info.game_system,
-                    rom_info.rom_file_path
-                )
-                if ManualScraper.has_manual_for_rom(
-                    rom_info.game_system, rom_info.rom_file_path, rom_name
-                ):
+                if ManualMenuFlow.has_manual(rom_info):
                     popup_options.append(GridOrListEntry(
                         primary_text=Language.label("deleteManual", "Delete manual"),
                         image_path=None,
                         image_path_selected=None,
                         description=None,
                         icon=None,
-                        value=lambda input_value, rom_info=rom_info: self.delete_manual(input_value, rom_info)
+                        value=lambda input_value, rom_info=rom_info: ManualMenuFlow().delete(input_value, rom_info)
                     ))
             popup_options.append(GridOrListEntry(
                 primary_text=Language.select_boxart(),
